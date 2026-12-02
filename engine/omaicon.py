@@ -8,7 +8,7 @@
   omaicon.py update-pack
   omaicon.py fix-launchers
   omaicon.py remove"""
-import base64, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, time, urllib.error, urllib.request
+import base64, glob, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime
 
 BUNDLED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'pack')
@@ -19,6 +19,11 @@ from render import HOUSE, THEME_NAME, build_theme, read_colors_toml, resolve_pal
 HOME = os.path.expanduser('~')
 FETCHED = os.path.join(HOME, '.local/share/omaicon/pack')
 PACK_REPO = 'Raiden-MeixElysia/OmaPixIcon'
+PACK_API = f'https://api.github.com/repos/{PACK_REPO}/commits?path=data&per_page=1'
+PACK_RAW = f'https://raw.githubusercontent.com/{PACK_REPO}'
+# Every request of one update-pack together. Each read also has its own socket timeout, but a host
+# that trickles bytes resets that on every read; this bounds the whole download.
+NET_DEADLINE = 120
 CONF = os.path.join(HOME, '.config/omaicon/config')
 THEME_DIR = os.path.join(HOME, '.local/share/icons', THEME_NAME)
 OMARCHY_THEME = os.path.join(HOME, '.local/state/omarchy/current/theme')
@@ -558,6 +563,14 @@ COLOR_KEYS = {'foreground', 'background', 'dark_background', 'darker_background'
               'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'magenta', 'brown', 'accent'}
 
 
+class Deadline(Exception):
+    """NET_DEADLINE ran out. Not an OSError, so urllib passes it through instead of wrapping it."""
+
+
+def expired(signum, frame):
+    raise Deadline
+
+
 def fetch(url, limit, timeout):
     req = urllib.request.Request(url, headers={'User-Agent': 'OmaIcon'})
     try:
@@ -569,6 +582,22 @@ def fetch(url, limit, timeout):
         sys.exit(f'omaicon: {url} is over {limit} bytes')
     log(f'fetched {url} ({len(data)} bytes)')
     return data
+
+
+def download():
+    """(sha, date, icons_raw, themes_raw) of the newest pack data, or None when ours is as new."""
+    head = json.loads(fetch(PACK_API, 1 << 20, 20))
+    sha, date = head[0]['sha'], head[0]['commit']['committer']['date']
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        bad(f'commit {sha!r}')
+    current_sha, current = pack_source(ROOT)
+    if sha == current_sha or (current is not None and current >= datetime.fromisoformat(date)):
+        log(f'OmaPixIcon is up to date at {current_sha[:7]} ({date})')
+        return None
+    raw = f'{PACK_RAW}/{sha}/data'
+    icons_raw = fetch(f'{raw}/icons.json', 64 << 20, 120)
+    themes_raw = fetch(f'{raw}/omarchy-themes.json', 2 << 20, 30)
+    return sha, date, icons_raw, themes_raw
 
 
 def bad(what):
@@ -613,19 +642,20 @@ def check_themes(themes):
 
 def update_pack():
     global ROOT
-    api = f'https://api.github.com/repos/{PACK_REPO}/commits?path=data&per_page=1'
-    head = json.loads(fetch(api, 1 << 20, 20))
-    sha, date = head[0]['sha'], head[0]['commit']['committer']['date']
-    if not re.fullmatch(r'[0-9a-f]{40}', sha):
-        bad(f'commit {sha!r}')
-    latest = datetime.fromisoformat(date)
-    current_sha, current = pack_source(ROOT)
-    if sha == current_sha or (current is not None and current >= latest):
-        log(f'OmaPixIcon is up to date at {current_sha[:7]} ({date})')
+    # SIGALRM interrupts a blocked socket read, so the whole download stops at NET_DEADLINE. Nothing is
+    # written before it ends. The panel also stops this process if it outlives its own, longer deadline.
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, NET_DEADLINE)
+    try:
+        got = download()
+    except Deadline:
+        sys.exit(f'omaicon: the OmaPixIcon download took over {NET_DEADLINE} s, kept the current pack')
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    if got is None:
         return
-    raw = f'https://raw.githubusercontent.com/{PACK_REPO}/{sha}/data'
-    icons_raw = fetch(f'{raw}/icons.json', 64 << 20, 120)
-    themes_raw = fetch(f'{raw}/omarchy-themes.json', 2 << 20, 30)
+    sha, date, icons_raw, themes_raw = got
     icons, themes = json.loads(icons_raw), json.loads(themes_raw)
     check_icons(icons)
     check_themes(themes)

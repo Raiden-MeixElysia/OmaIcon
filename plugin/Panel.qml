@@ -26,6 +26,7 @@ Panel {
   property bool showAll: false
   property string lastAction: ""
   property bool packDone: false
+  property bool timedOut: false
 
   readonly property var themes: info ? info.themes : []
   readonly property var palettes: info ? info.palettes : []
@@ -54,9 +55,11 @@ Panel {
     busy = target
     error = ""
     lastAction = args[0]
+    timedOut = false
     actionProc.command = ["python3", "-B", cli].concat(args)
     console.log("omaicon: run " + JSON.stringify(args))
     actionProc.running = true
+    actionDeadline.restart()
   }
 
   function use(name) {
@@ -145,8 +148,11 @@ Panel {
     id: actionProc
     stderr: StdioCollector { id: actionErr; waitForEnd: true }
     onExited: function(exitCode) {
+      actionDeadline.stop()
+      actionKill.stop()
       console.log("omaicon: exit " + exitCode + "\n" + actionErr.text)
-      if (exitCode !== 0) root.error = root.lastLine(actionErr.text) || ("exited " + exitCode)
+      if (root.timedOut) root.error = strings.t("timedOut").arg(actionDeadline.interval / 1000)
+      else if (exitCode !== 0) root.error = root.lastLine(actionErr.text) || ("exited " + exitCode)
       else if (root.lastAction === "update-pack") {
         root.packDone = true
         packDoneTimer.restart()
@@ -157,6 +163,27 @@ Panel {
   }
 
   Timer { id: packDoneTimer; interval: 1600; onTriggered: root.packDone = false }
+
+  // update-pack ends its own download after NET_DEADLINE (120 s) in omaicon.py, and a render takes
+  // about a second. This stops anything that still runs past that, such as a stuck DNS lookup, so
+  // the panel never stays busy: SIGTERM first, then SIGKILL.
+  Timer {
+    id: actionDeadline
+    interval: 180000
+    onTriggered: {
+      if (!actionProc.running) return
+      console.warn("omaicon: " + root.lastAction + " ran past " + interval / 1000 + " s, stopping it")
+      root.timedOut = true
+      actionProc.running = false
+      actionKill.restart()
+    }
+  }
+
+  Timer {
+    id: actionKill
+    interval: 5000
+    onTriggered: if (actionProc.running) actionProc.signal(9)
+  }
 
   // An app update can rewrite its launcher with a hard-coded icon path. fix-launchers only writes
   // launchers still on a path, so its own edits end the loop.

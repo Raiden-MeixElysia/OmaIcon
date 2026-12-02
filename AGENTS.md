@@ -32,7 +32,7 @@ Apps rewrite their launcher on update, so one pass at install time isn't enough.
 
 ## Pack updates
 
-`omaicon.py update-pack` (the button at the end of OmaPixIcon's palette strip) is the plugin's only network access. It fetches data only, from fixed GitHub URLs pinned to one commit, with size limits and timeouts, and `check_icons`/`check_themes` reject anything that could escape a folder or break the renderer. Never fetch or run code. A renderer change ships through `tools/sync-pack.sh` and a plugin release.
+`omaicon.py update-pack` (the button at the end of OmaPixIcon's palette strip) is the plugin's only network access. It fetches data only, from fixed GitHub URLs pinned to one commit, with size limits, per-read timeouts and one deadline for the whole download (`NET_DEADLINE`, 120 s), and `check_icons`/`check_themes` reject anything that could escape a folder or break the renderer. Never fetch or run code. A renderer change ships through `tools/sync-pack.sh` and a plugin release. The panel stops any engine command still running after 180 s, so it never stays busy; keep that above `NET_DEADLINE` plus a render.
 
 ## Rules
 
@@ -42,3 +42,4 @@ Apps rewrite their launcher on update, so one pass at install time isn't enough.
 - Shell refresh order: `icons.revision` when the shell watches it, else a hidden launcher, else a shell restart. `RESTART_SHELL` overrides.
 - Test the panel by looking at it: `omarchy-shell raiden-meixelysia.omaicon open`, then `grim`. Its log lines start with `omaicon:` in `quickshell log --path /usr/share/omarchy/shell`.
 - Run tests against a throwaway `HOME`, and pass that `HOME` to every command, hooks included.
+- `python3 -B -m unittest discover -s tests` runs the engine tests. They serve the pack from 127.0.0.1 and never reach GitHub.

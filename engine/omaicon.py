@@ -27,6 +27,9 @@ NET_DEADLINE = 120
 CONF = os.path.join(HOME, '.config/omaicon/config')
 THEME_DIR = os.path.join(HOME, '.local/share/icons', THEME_NAME)
 OMARCHY_THEME = os.path.join(HOME, '.local/state/omarchy/current/theme')
+# Omarchy 4.6+ draws its own app icons in the theme's colours into this folder and links each one
+# into ~/.local/share/icons/hicolor, which the shell reads. It no longer installs a GTK icon theme.
+OMARCHY_ICON_SET = os.path.join(HOME, '.local/state/omarchy/current/icons')
 REVISION = os.path.join(HOME, '.local/state/omarchy/current/icons.revision')
 APPS = os.path.join(HOME, '.local/share/applications')
 BACKUP = os.path.join(HOME, '.local/state/omapix/desktop-backup')
@@ -43,6 +46,14 @@ PREVIEWS = [
     ['web-browser', 'firefox', 'chromium', 'google-chrome'],
     ['accessories-text-editor', 'org.gnome.TextEditor', 'text-editor'],
     ['preferences-system', 'org.gnome.Settings', 'preferences-desktop'],
+]
+# Omarchy's icon sets draw app icons only, none of the generic names above, so their row shows these.
+OMARCHY_PREVIEWS = [
+    ['folio', 'org.gnome.Papers'],
+    ['omarchy-terminal', 'foot', 'Alacritty'],
+    ['omarchy-browser', 'chromium', 'google-chrome', 'firefox'],
+    ['omawrite', 'nvim'],
+    ['omarchy', 'omacalc'],
 ]
 PALETTE_ICON = 'gpick'
 
@@ -229,6 +240,47 @@ def omarchy_icons():
     return open(path, encoding='utf-8').readline().strip() if os.path.exists(path) else 'Yaru-blue'
 
 
+def omarchy_gtk_theme(themes=None):
+    # The GTK theme the Omarchy theme names, when it is installed. Omarchy 4.6 dropped Yaru, so its
+    # themes can name a theme that isn't there; its own icon set then stands in for it.
+    name = omarchy_icons()
+    return name if name in (installed_themes() if themes is None else themes) else None
+
+
+def omarchy_set_previews():
+    found = {os.path.splitext(f)[0]: os.path.join(OMARCHY_ICON_SET, f)
+             for f in os.listdir(OMARCHY_ICON_SET) if f.endswith('.svg')} if os.path.isdir(OMARCHY_ICON_SET) else {}
+    hits = (next((found[n] for n in group if n in found), None) for group in OMARCHY_PREVIEWS)
+    return [hit for hit in hits if hit]
+
+
+def follow_gtk(theme):
+    # Omarchy's icon set doesn't touch the GTK setting, so following it means the stock value.
+    if theme:
+        gsettings_set(theme)
+    else:
+        subprocess.run(['gsettings', 'reset', 'org.gnome.desktop.interface', 'icon-theme'], check=True)
+        log('icon-theme reset')
+
+
+def drop_render():
+    # The shell indexes every theme under ~/.local/share/icons, not only the chosen one, and takes an
+    # SVG over a PNG of the same name. A rendered OmaPixIcon left there would keep standing in for every
+    # app that ships only PNGs. apply() renders it again whenever OmaPixIcon is picked.
+    if os.path.isdir(THEME_DIR):
+        shutil.rmtree(THEME_DIR)
+        log(f'removed {THEME_DIR}')
+
+
+def unpublish():
+    # Without our copy in ~/.icons the shell reads Omarchy's icon set from hicolor again.
+    for old in glob.glob(os.path.join(SHELL_ICONS, SHELL_PREFIX + '*')):
+        shutil.rmtree(old)
+    if os.path.isdir(SHELL_ICONS) and not os.listdir(SHELL_ICONS):
+        os.rmdir(SHELL_ICONS)
+    log('unpublished: the shell follows Omarchy\'s icon set')
+
+
 # ------------------------------------------------------------------ palettes
 def palette_names():
     themes = json.load(open(os.path.join(ROOT, 'data', 'omarchy-themes.json')))
@@ -298,7 +350,7 @@ def gsettings_set(name):
 def render_theme(conf):
     # Not `render`: that would shadow the render module, and update_pack's render.ROOT would miss it.
     name = palette(conf)
-    inherit = omarchy_icons()
+    inherit = omarchy_gtk_theme() or 'Adwaita'
     new = THEME_DIR + '.new'
     shutil.rmtree(new, ignore_errors=True)
     n, total = build_theme(new, palette_map(name), f'{inherit},Yaru,Adwaita,hicolor', label=name)
@@ -318,7 +370,16 @@ def apply(conf):
             time.sleep(0.3)
         theme = THEME_NAME
     else:
-        theme = omarchy_icons() if target == FOLLOW else target
+        drop_render()
+        theme = omarchy_gtk_theme() if target == FOLLOW else target
+        if target == FOLLOW and not theme:
+            # Omarchy 4.6+: its own icon set, which the shell reads from hicolor.
+            follow_gtk(None)
+            fix_launchers(conf)
+            unpublish()
+            write_hook()
+            refresh(conf)
+            return
         check(theme)
     gsettings_set(theme)
     fix_launchers(conf)
@@ -347,7 +408,7 @@ def remove():
         log(f'removed {path}')
     if os.path.isdir(SHELL_ICONS) and not os.listdir(SHELL_ICONS):
         os.rmdir(SHELL_ICONS)
-    gsettings_set(omarchy_icons())
+    follow_gtk(omarchy_gtk_theme())
     refresh(conf)
 
 
@@ -680,11 +741,13 @@ def update_pack():
 def status():
     conf = read_conf()
     themes = installed_themes()
-    follow = omarchy_icons()
+    follow = omarchy_gtk_theme(themes)
     sha, date = pack_source(ROOT)
     rows = []
-    if follow in themes:
+    if follow:
         rows.append({'name': FOLLOW, 'title': 'Omarchy', 'previews': previews(themes, follow)})
+    elif os.path.isdir(OMARCHY_ICON_SET):
+        rows.append({'name': FOLLOW, 'title': 'Omarchy', 'previews': omarchy_set_previews()})
     rows.append({'name': THEME_NAME, 'title': THEME_NAME, 'previews': pixel_previews(conf)})
     for name, theme in sorted(themes.items(), key=lambda t: t[1]['title'].lower()):
         if not theme['hidden'] and name not in (follow, THEME_NAME):

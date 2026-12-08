@@ -13,7 +13,7 @@ An Omarchy bar plugin, id `raiden-meixelysia.omaicon`, that switches icon packs.
 
 Nothing is written until the user picks a pack. Then:
 
-- `~/.local/share/icons/OmaPixIcon/`: the rendered pack. Each render goes into a new `scalable-<hash>` folder.
+- `~/.local/share/icons/OmaPixIcon/`: the rendered pack. Each render goes into a new `scalable-<hash>` folder. Removed when another pack is picked: the shell indexes every theme in that folder and would keep taking its SVGs over apps' own PNGs.
 - `~/.icons/omaicon-shell-<n>/apps/`: the chosen pack as the Omarchy shell sees it. See below.
 - `~/.config/omaicon/config`: `ICON_THEME` (`omarchy` when unset, `OmaPixIcon`, or any installed pack), `PALETTE`, `RESTART_SHELL`, `DESKTOP_FIX` (see Launchers).
 - `~/.config/omarchy/hooks/theme-set.d/50-omaicon`: runs `omaicon.py theme-set`; deletes itself once the plugin is gone.
@@ -23,6 +23,10 @@ Nothing is written until the user picks a pack. Then:
 ## Why the shell needs its own copy
 
 The Omarchy dock, launcher and menu ignore the GTK icon theme. `AppLibrary.qml` scans every icon dir (`~/.icons` first), keeps the first file per name, and prefers SVG over PNG. So `publish()` in `omaicon.py` resolves the chosen pack the GTK way (pack, `Inherits`, hicolor, pixmaps), links each name into a new `~/.icons/omaicon-shell-<n>/apps/`, wraps PNGs that an SVG elsewhere would beat, and gives launcher names the pack lacks its `application-x-executable`. A new folder per switch makes the shell reload the images.
+
+## Following Omarchy
+
+`omarchy` means whatever Omarchy shows. Up to 4.5 that is the GTK theme the Omarchy theme names in `icons.theme` (Yaru), and it is applied like any other pack. Omarchy 4.6 installs no Yaru: it draws its own icon set into `~/.local/state/omarchy/current/icons` and links each icon into `~/.local/share/icons/hicolor`, while its themes still name Yaru. When that theme is missing, following Omarchy resets the GTK setting, removes the shell copy so the shell reads Omarchy's set again, and the panel previews the row from that folder (`OMARCHY_PREVIEWS`).
 
 ## Launchers
 

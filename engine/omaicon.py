@@ -226,11 +226,39 @@ def lookup_order(themes, target):
     return order
 
 
+# Resolve Omarchy-specific application names through theme aliases.
+DOCK_ALIASES = {
+    'folio': 'system-file-manager',
+    'omarchy-browser': 'internet-web-browser',
+    'omarchy-terminal': 'utilities-terminal',
+    'omarchy-agent': 'org.kde.neochat',
+    'omarchy-agent-codex': 'org.kde.neochat',
+    'omacalc': 'accessories-calculator',
+    'omawrite': 'accessories-text-editor',
+    'plain': 'accessories-text-editor',
+    'btop': 'utilities-system-monitor',
+    'disktree': 'filelight',
+    'flowtunes': 'dragonplayer',
+    'cliamp': 'kmplayer',
+    'omarchy-game-vibes': 'system-run',
+    'omarchy-discord': 'org.kde.neochat',
+    'omarchy-spotify': 'dragonplayer',
+}
+
+
 def resolve_all(themes, order):
     pixmaps = glob.glob('/usr/share/pixmaps/*.png') + glob.glob('/usr/share/pixmaps/*.svg')
     icons = {os.path.splitext(os.path.basename(f))[0]: f for f in pixmaps}
+    pack = {}
     for name in reversed(order):
-        icons.update(theme_icons(themes[name]))
+        layer = theme_icons(themes[name])
+        icons.update(layer)
+        if name != 'hicolor':
+            pack.update(layer)
+
+    for app, alias in DOCK_ALIASES.items():
+        if app not in pack and alias in pack:
+            icons[app] = pack[alias]
     log(f'resolved {len(icons)} icons through {" > ".join(order)}')
     return icons
 
